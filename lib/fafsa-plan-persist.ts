@@ -119,9 +119,11 @@ export async function persistFafsaPlan(
     saved.push(data as AidTask);
   }
 
+  const activePlanKeys = new Set(planKeys);
   const staleIds = (existingRows ?? [])
     .map((row) => row as AidTask)
-    .filter((row) => row.plan_key && !planKeys.includes(row.plan_key))
+    // Keep completed stale tasks as history; only remove obsolete open tasks from the current plan.
+    .filter((row) => row.plan_key && !activePlanKeys.has(row.plan_key) && !isAidTaskComplete(row.status))
     .map((row) => row.id);
 
   if (staleIds.length > 0) {
