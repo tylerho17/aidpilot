@@ -14,6 +14,7 @@ import { GetStartedSpotlight } from "@/components/app/GetStartedSpotlight";
 import { useUserData } from "@/hooks/useUserData";
 import { useProtectHub } from "@/hooks/useProtectHub";
 import { useAidOffers } from "@/hooks/useAidOffers";
+import { calculateAidOfferFromRecord } from "@/lib/aid-letter/calculateAidOffer";
 import {
   demoFallback,
   makeDemoTasks,
@@ -167,8 +168,8 @@ export function HomeScreen({ aidDeadlines }: { aidDeadlines?: AidDeadline[] }) {
   // coherent demo narrative instead of the real protect snapshot.
   const usingDemo = tasks.length === 0 && offers.length === 0 && displayTasks.length > 0;
 
-  // ── StatCard 1: Aid secured this year (sum of grants + scholarships across offers) ──
-  const aidSecured = displayOffers.reduce((sum, offer) => sum + offer.grants_and_scholarships, 0);
+  // ── StatCard 1: Aid secured this year (total gift aid across offers) ──
+  const aidSecured = displayOffers.reduce((sum, offer) => sum + calculateAidOfferFromRecord(offer).giftAid, 0);
   const offerCount = displayOffers.length;
 
   // ── StatCard 2: Next deadline ──
