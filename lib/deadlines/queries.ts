@@ -38,6 +38,14 @@ function mapRow(row: Record<string, unknown>): AidDeadline | null {
   };
 }
 
+export function withFallbackDeadlines(rows: AidDeadline[]): AidDeadline[] {
+  if (rows.length === 0) return CA_DEADLINES;
+
+  const liveIds = new Set(rows.map((deadline) => deadline.id));
+  const missingFallbacks = CA_DEADLINES.filter((deadline) => !liveIds.has(deadline.id));
+  return missingFallbacks.length > 0 ? [...rows, ...missingFallbacks] : rows;
+}
+
 export async function loadAidDeadlines(supabase: SupabaseClient): Promise<AidDeadline[]> {
   try {
     const { data, error } = await supabase
@@ -62,7 +70,7 @@ export async function getAidDeadlines(): Promise<AidDeadline[]> {
   try {
     const supabase = await createClient();
     const rows = await loadAidDeadlines(supabase);
-    return rows.length > 0 ? rows : CA_DEADLINES;
+    return withFallbackDeadlines(rows);
   } catch {
     return CA_DEADLINES;
   }
