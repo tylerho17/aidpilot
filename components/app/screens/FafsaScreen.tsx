@@ -13,6 +13,7 @@ import { Confetti } from "@/components/app/screens/Confetti";
 import { useUserData } from "@/hooks/useUserData";
 import { useLanguage } from "@/lib/i18n";
 import { demoFallback, makeDemoFafsaSteps, useDemoMutations } from "@/lib/demo";
+import { isUserFafsaStepComplete } from "@/lib/fafsa/workflow-progress";
 import type { UserFafsaStep } from "@/lib/types";
 
 const STRINGS = {
@@ -57,12 +58,6 @@ const STRINGS = {
     nextBodyFallback: "Ve paso a paso. Nunca pedimos tu contraseña ni tus documentos.",
   },
 };
-
-/** A FAFSA step counts as done when its status reads complete/completed/done. */
-function isStepDone(step: UserFafsaStep): boolean {
-  const status = (step.status ?? "").trim().toLowerCase();
-  return status === "complete" || status === "completed" || status === "done";
-}
 
 /** Order steps by their workflow step_order, falling back to load order. */
 function orderSteps(steps: UserFafsaStep[]): UserFafsaStep[] {
@@ -149,7 +144,8 @@ export default function FafsaScreen() {
   }
 
   // Effective done-state: fixture/row status XOR a local demo toggle.
-  const isEffectivelyDone = (step: UserFafsaStep) => (demo.has(step.id) ? !isStepDone(step) : isStepDone(step));
+  const isEffectivelyDone = (step: UserFafsaStep) =>
+    demo.has(step.id) ? !isUserFafsaStepComplete(step) : isUserFafsaStepComplete(step);
 
   const steps = orderSteps(hydratedSteps);
   const total = steps.length;

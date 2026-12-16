@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { getAidActions } from "@/lib/aid-actions/getAidActions";
 import type { AidAction } from "@/lib/aid-actions/types";
 import { FAFSA_STEPS } from "@/lib/fafsa/steps";
+import { deriveCompletedPlanKeysFromUserFafsaSteps, mergeFafsaPlanKeys } from "@/lib/fafsa/workflow-progress";
 import { useAidOffers } from "@/hooks/useAidOffers";
 import { useFafsaProgress } from "@/hooks/useFafsaProgress";
 import { useSchoolAidTracker } from "@/hooks/useSchoolAidTracker";
@@ -30,6 +31,8 @@ export function useAidActions() {
     loadError: userLoadError,
     deadlines,
     documents,
+    userFafsaSteps,
+    workflowSteps,
   } = useUserData();
 
   const authReady = userAuthReady && schoolAuthReady;
@@ -41,19 +44,24 @@ export function useAidActions() {
       ? AID_ACTIONS_LOAD_ERROR
       : null;
 
+  const effectiveCompletedPlanKeys = useMemo(() => {
+    const workflowCompletedKeys = deriveCompletedPlanKeysFromUserFafsaSteps(userFafsaSteps, workflowSteps);
+    return mergeFafsaPlanKeys(completedPlanKeys, workflowCompletedKeys);
+  }, [completedPlanKeys, userFafsaSteps, workflowSteps]);
+
   const actions: AidAction[] = useMemo(() => {
     if (!userId) return [];
 
     return getAidActions({
       fafsaSteps: FAFSA_STEPS,
-      completedFafsaPlanKeys: completedPlanKeys,
+      completedFafsaPlanKeys: effectiveCompletedPlanKeys,
       schoolAidStatuses,
       schoolAidTasks,
       userAidOffers,
       deadlines,
       documents,
     });
-  }, [completedPlanKeys, deadlines, documents, schoolAidStatuses, schoolAidTasks, userAidOffers, userId]);
+  }, [deadlines, documents, effectiveCompletedPlanKeys, schoolAidStatuses, schoolAidTasks, userAidOffers, userId]);
 
   return {
     actions,
