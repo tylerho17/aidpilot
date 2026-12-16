@@ -47,6 +47,10 @@ import {
 import { withCanonicalProfileFields } from "@/lib/student-profile-payload";
 import { isRecoverableWithLocalFallback, isSchemaColumnError, toFriendlyError } from "@/lib/friendly-errors";
 import { getFafsaPlanTasks, isFafsaPlanTask, FAFSA_TASK_SOURCE } from "@/lib/fafsa-plan";
+import {
+  deriveCompletedPlanKeysFromUserFafsaSteps,
+  getPlanKeysForWorkflowStep,
+} from "@/lib/fafsa/workflow-progress";
 import { isAidTaskComplete } from "@/lib/data-helpers";
 import type {
   AidLetter,
@@ -564,6 +568,37 @@ function useUserDataState() {
     }
   };
 
+  const syncGuidedFafsaProgressForWorkflowStep = async (
+    nextSteps: UserFafsaStep[],
+    workflowStepId: string
+  ) => {
+    if (!user) return;
+    const workflowStep = workflowSteps.find((step) => step.id === workflowStepId);
+    const affectedPlanKeys = getPlanKeysForWorkflowStep(workflowStep);
+    if (affectedPlanKeys.length === 0) return;
+
+    const completedPlanKeys = new Set(deriveCompletedPlanKeysFromUserFafsaSteps(nextSteps, workflowSteps));
+    const now = new Date().toISOString();
+    const rows = affectedPlanKeys.map((planKey) => {
+      const completed = completedPlanKeys.has(planKey);
+      return {
+        user_id: user.id,
+        plan_key: planKey,
+        completed,
+        completed_at: completed ? now : null,
+        updated_at: now,
+      };
+    });
+
+    const { error } = await supabase.from("fafsa_step_progress").upsert(rows, {
+      onConflict: "user_id,plan_key",
+    });
+
+    if (error) {
+      console.warn("Failed to sync guided FAFSA progress from workflow step:", error);
+    }
+  };
+
   const updateFafsaStepStatus = async (stepId: string, status: string) => {
     const { data, error } = await supabase
       .from("user_fafsa_steps")
@@ -573,7 +608,10 @@ function useUserDataState() {
       .single();
 
     if (error) throw new Error(toFriendlyError(error, "Could not update this task. Please try again."));
-    setUserFafsaSteps((prev) => prev.map((s) => (s.id === stepId ? (data as UserFafsaStep) : s)));
+    const updatedStep = data as UserFafsaStep;
+    const nextSteps = userFafsaSteps.map((s) => (s.id === stepId ? updatedStep : s));
+    setUserFafsaSteps(nextSteps);
+    void syncGuidedFafsaProgressForWorkflowStep(nextSteps, updatedStep.workflow_step_id);
   };
 
   const updateFafsaStepByWorkflowId = async (workflowStepId: string, status: string) => {
@@ -599,10 +637,10 @@ function useUserDataState() {
       .single();
 
     if (error) throw new Error(toFriendlyError(error, "Could not update this task. Please try again."));
-    setUserFafsaSteps((prev) => {
-      const without = prev.filter((s) => s.workflow_step_id !== workflowStepId);
-      return [...without, data as UserFafsaStep];
-    });
+    const updatedStep = data as UserFafsaStep;
+    const nextSteps = [...userFafsaSteps.filter((s) => s.workflow_step_id !== workflowStepId), updatedStep];
+    setUserFafsaSteps(nextSteps);
+    void syncGuidedFafsaProgressForWorkflowStep(nextSteps, workflowStepId);
   };
 
   const saveAidLetter = async (input: {

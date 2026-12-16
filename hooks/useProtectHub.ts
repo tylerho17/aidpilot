@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { getProtectStatus } from "@/lib/protect/getProtectStatus";
 import { FAFSA_STEPS } from "@/lib/fafsa/steps";
+import { deriveCompletedPlanKeysFromUserFafsaSteps, mergeFafsaPlanKeys } from "@/lib/fafsa/workflow-progress";
 import { getAidActions } from "@/lib/aid-actions/getAidActions";
 import { useAidOffers } from "@/hooks/useAidOffers";
 import { useFafsaProgress } from "@/hooks/useFafsaProgress";
@@ -38,6 +39,8 @@ export function useProtectHub() {
     loadError: userLoadError,
     deadlines,
     documents,
+    userFafsaSteps,
+    workflowSteps,
   } = useUserData();
 
   const userId = user?.id ?? schoolUserId ?? offersUserId ?? null;
@@ -63,31 +66,36 @@ export function useProtectHub() {
     void refreshData({ silent: true });
   }, [authReady, loading, refreshData, userId]);
 
+  const effectiveCompletedPlanKeys = useMemo(() => {
+    const workflowCompletedKeys = deriveCompletedPlanKeysFromUserFafsaSteps(userFafsaSteps, workflowSteps);
+    return mergeFafsaPlanKeys(completedPlanKeys, workflowCompletedKeys);
+  }, [completedPlanKeys, userFafsaSteps, workflowSteps]);
+
   const actions = useMemo(() => {
     if (!userId) return [];
     return getAidActions({
       fafsaSteps: FAFSA_STEPS,
-      completedFafsaPlanKeys: completedPlanKeys,
+      completedFafsaPlanKeys: effectiveCompletedPlanKeys,
       schoolAidStatuses,
       schoolAidTasks,
       userAidOffers,
       deadlines,
       documents,
     });
-  }, [completedPlanKeys, deadlines, documents, schoolAidStatuses, schoolAidTasks, userAidOffers, userId]);
+  }, [deadlines, documents, effectiveCompletedPlanKeys, schoolAidStatuses, schoolAidTasks, userAidOffers, userId]);
 
   const topAction = actions[0] ?? null;
 
   const snapshot = useMemo(
     () =>
       getProtectStatus({
-        completedFafsaPlanKeys: completedPlanKeys,
+        completedFafsaPlanKeys: effectiveCompletedPlanKeys,
         schoolAidStatuses,
         schoolAidTasks,
         userAidOffers,
         topAction,
       }),
-    [completedPlanKeys, schoolAidStatuses, schoolAidTasks, topAction, userAidOffers]
+    [effectiveCompletedPlanKeys, schoolAidStatuses, schoolAidTasks, topAction, userAidOffers]
   );
 
   const reload = useCallback(async () => {
