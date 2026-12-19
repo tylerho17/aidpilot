@@ -9,7 +9,7 @@ import { ComingSoonCard } from "@/components/app/ComingSoonCard";
 import { NextDeadlineBadge } from "@/components/app/NextDeadlineBadge";
 import { NextMove } from "@/components/app/NextMove";
 import { OutcomeBeacon } from "@/components/app/OutcomeBeacon";
-import type { AidDeadline } from "@/lib/deadlines/ca-deadlines";
+import { nextDeadline as nextAidDeadline, type AidDeadline } from "@/lib/deadlines/ca-deadlines";
 import { GetStartedSpotlight } from "@/components/app/GetStartedSpotlight";
 import { useUserData } from "@/hooks/useUserData";
 import { useProtectHub } from "@/hooks/useProtectHub";
@@ -100,12 +100,34 @@ function money(amount: number): string {
 }
 
 /** Soonest not-yet-completed deadline by date. */
-function nextDeadline(deadlines: Deadline[]): Deadline | null {
-  return (
+type DashboardDeadline = {
+  date: string;
+  title: string;
+};
+
+function nextUserDeadline(deadlines: Deadline[]): DashboardDeadline | null {
+  const next =
     [...deadlines]
       .filter((d) => !isDeadlineDone(d.status))
-      .sort((a, b) => a.deadline_date.localeCompare(b.deadline_date))[0] ?? null
+      .sort((a, b) => a.deadline_date.localeCompare(b.deadline_date))[0] ?? null;
+  return next ? { date: next.deadline_date, title: next.title } : null;
+}
+
+function nextCatalogDeadline(deadlines: AidDeadline[] | undefined, today: Date): DashboardDeadline | null {
+  if (!deadlines?.length) return null;
+  const next = nextAidDeadline(deadlines, today);
+  return next ? { date: next.date, title: next.short.en || next.title.en } : null;
+}
+
+function nextDashboardDeadline(
+  userDeadlines: Deadline[],
+  aidDeadlines: AidDeadline[] | undefined,
+  today: Date
+): DashboardDeadline | null {
+  const candidates = [nextUserDeadline(userDeadlines), nextCatalogDeadline(aidDeadlines, today)].filter(
+    (deadline): deadline is DashboardDeadline => deadline !== null
   );
+  return candidates.sort((a, b) => a.date.localeCompare(b.date))[0] ?? null;
 }
 
 function HomeSkeleton() {
@@ -172,8 +194,8 @@ export function HomeScreen({ aidDeadlines }: { aidDeadlines?: AidDeadline[] }) {
   const offerCount = displayOffers.length;
 
   // ── StatCard 2: Next deadline ──
-  const soonest = nextDeadline(displayDeadlines);
-  const nextDeadlineDays = soonest ? daysUntil(soonest.deadline_date, now) : Number.NaN;
+  const soonest = nextDashboardDeadline(displayDeadlines, usingDemo ? undefined : aidDeadlines, now);
+  const nextDeadlineDays = soonest ? daysUntil(soonest.date, now) : Number.NaN;
 
   // ── StatCard 3: New scholarships (not ignored) ──
   const openScholarships = displayScholarships.filter((s) => !s.ignored && s.status !== "ignored");
@@ -327,7 +349,7 @@ export function HomeScreen({ aidDeadlines }: { aidDeadlines?: AidDeadline[] }) {
           </span>
           {soonest && (
             <span style={{ fontSize: 12.5, fontWeight: 800, color: "var(--blue-700)" }}>
-              by {formatMonthDay(soonest.deadline_date)}
+              by {formatMonthDay(soonest.date)}
             </span>
           )}
         </div>
