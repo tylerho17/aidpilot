@@ -12,9 +12,16 @@ export type FafsaProgressSyncStatus = "idle" | "synced" | "local-only" | "sync-e
 type FafsaStepProgressRow = {
   plan_key: string;
   completed: boolean;
+  updated_at: string | null;
 };
 
 const VALID_PLAN_KEYS = new Set(FAFSA_STEPS.map((step) => step.planKey));
+
+export type CloudFafsaProgressRow = {
+  planKey: string;
+  completed: boolean;
+  updatedAt: string | null;
+};
 
 export function mergeCompletedPlanKeys(localKeys: string[], cloudKeys: string[]): string[] {
   const merged = new Set([...localKeys, ...cloudKeys].filter((key) => VALID_PLAN_KEYS.has(key)));
@@ -23,25 +30,33 @@ export function mergeCompletedPlanKeys(localKeys: string[], cloudKeys: string[])
 
 export async function fetchCloudFafsaProgress(
   userId: string
-): Promise<{ completedPlanKeys: string[]; error: unknown | null }> {
+): Promise<{ completedPlanKeys: string[]; rows: CloudFafsaProgressRow[]; error: unknown | null }> {
   try {
     const supabase = createClient();
     const { data, error } = await supabase
       .from(FAFSA_PROGRESS_TABLE)
-      .select("plan_key, completed")
+      .select("plan_key, completed, updated_at")
       .eq("user_id", userId);
 
     if (error) {
-      return { completedPlanKeys: [], error };
+      return { completedPlanKeys: [], rows: [], error };
     }
 
-    const completedPlanKeys = ((data ?? []) as FafsaStepProgressRow[])
-      .filter((row) => row.completed && VALID_PLAN_KEYS.has(row.plan_key))
-      .map((row) => row.plan_key);
+    const rows = ((data ?? []) as FafsaStepProgressRow[])
+      .filter((row) => VALID_PLAN_KEYS.has(row.plan_key))
+      .map((row) => ({
+        planKey: row.plan_key,
+        completed: row.completed,
+        updatedAt: row.updated_at ?? null,
+      }));
 
-    return { completedPlanKeys, error: null };
+    const completedPlanKeys = rows
+      .filter((row) => row.completed)
+      .map((row) => row.planKey);
+
+    return { completedPlanKeys, rows, error: null };
   } catch (error) {
-    return { completedPlanKeys: [], error };
+    return { completedPlanKeys: [], rows: [], error };
   }
 }
 
