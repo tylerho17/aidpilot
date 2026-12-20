@@ -5,7 +5,10 @@ import { createClient } from "@/lib/supabase/client";
 import { isRecoverableWithLocalFallback } from "@/lib/friendly-errors";
 import {
   canUseFafsaProgressStorage,
+  clearFafsaProgressUncheckedLocal,
+  markFafsaProgressUncheckedLocal,
   readFafsaProgressLocal,
+  readFafsaProgressUncheckedLocal,
   writeFafsaProgressLocal,
 } from "@/lib/fafsa/progress-store";
 import {
@@ -15,6 +18,7 @@ import {
   mergeCompletedPlanKeys,
   pushCloudFafsaProgress,
   upsertCloudFafsaStep,
+  type CloudFafsaProgressRow,
   type FafsaProgressSyncStatus,
 } from "@/lib/fafsa/progress-sync";
 import { FAFSA_STEPS, getNextIncompleteStep, type FafsaStep } from "@/lib/fafsa/steps";
@@ -27,6 +31,31 @@ function normalizeCompletedKeys(keys: string[]): string[] {
 function readInitialCompletedKeys(): string[] {
   if (!canUseFafsaProgressStorage()) return [];
   return normalizeCompletedKeys(readFafsaProgressLocal().completedPlanKeys);
+}
+
+function timestampMs(value: string | null | undefined): number {
+  const ms = Date.parse(value ?? "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function resolveCloudCompletedKeys(
+  cloudRows: CloudFafsaProgressRow[],
+  uncheckedAtByPlanKey: Record<string, string>
+): { completedPlanKeys: string[]; staleCompletedKeys: string[] } {
+  const completedPlanKeys: string[] = [];
+  const staleCompletedKeys: string[] = [];
+
+  for (const row of cloudRows) {
+    if (!row.completed) continue;
+    const uncheckedAt = uncheckedAtByPlanKey[row.planKey];
+    if (uncheckedAt && timestampMs(uncheckedAt) > timestampMs(row.updatedAt)) {
+      staleCompletedKeys.push(row.planKey);
+      continue;
+    }
+    completedPlanKeys.push(row.planKey);
+  }
+
+  return { completedPlanKeys, staleCompletedKeys };
 }
 
 function syncStatusForError(error: unknown): FafsaProgressSyncStatus {
@@ -54,6 +83,7 @@ export function useFafsaProgress() {
   const [syncStatus, setSyncStatus] = useState<FafsaProgressSyncStatus>("idle");
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const userIdRef = useRef<string | null>(null);
+  const mutationVersionRef = useRef(0);
 
   const applySyncFailure = useCallback((error: unknown) => {
     logSyncFailure(error);
@@ -71,18 +101,50 @@ export function useFafsaProgress() {
   const hydrateFromCloud = useCallback(
     async (userId: string) => {
       userIdRef.current = userId;
-      const localKeys = normalizeCompletedKeys(readFafsaProgressLocal().completedPlanKeys);
-      const { completedPlanKeys: cloudKeys, error } = await fetchCloudFafsaProgress(userId);
+      const startedAtVersion = mutationVersionRef.current;
+      const { completedPlanKeys: cloudKeys, rows: cloudRows, error } = await fetchCloudFafsaProgress(userId);
+
+      if (mutationVersionRef.current !== startedAtVersion) {
+        return;
+      }
 
       if (error) {
         applySyncFailure(error);
         return;
       }
 
-      const merged = mergeCompletedPlanKeys(localKeys, normalizeCompletedKeys(cloudKeys));
+      const uncheckedAtByPlanKey = readFafsaProgressUncheckedLocal(userId);
+      const localRecord = readFafsaProgressLocal();
+      const cloudRowsByKey = new Map(cloudRows.map((row) => [row.planKey, row]));
+      const localSavedAt = timestampMs(localRecord.savedAt);
+      const localKeys = normalizeCompletedKeys(localRecord.completedPlanKeys).filter((key) => {
+        const uncheckedAt = uncheckedAtByPlanKey[key];
+        if (uncheckedAt) return false;
+
+        const cloudRow = cloudRowsByKey.get(key);
+        if (cloudRow && !cloudRow.completed && timestampMs(cloudRow.updatedAt) >= localSavedAt) {
+          return false;
+        }
+
+        return true;
+      });
+
+      const { completedPlanKeys: cloudCompletedKeys, staleCompletedKeys } = resolveCloudCompletedKeys(
+        cloudRows,
+        uncheckedAtByPlanKey
+      );
+      const merged = mergeCompletedPlanKeys(localKeys, normalizeCompletedKeys(cloudCompletedKeys));
       persistLocal(merged);
       setSyncStatus("synced");
       setSyncMessage(null);
+
+      for (const key of staleCompletedKeys) {
+        const pushResult = await upsertCloudFafsaStep(userId, key, false);
+        if (pushResult.error) {
+          applySyncFailure(pushResult.error);
+          return;
+        }
+      }
 
       const onlyLocal = merged.filter((key) => !cloudKeys.includes(key));
       if (onlyLocal.length > 0) {
@@ -172,11 +234,13 @@ export function useFafsaProgress() {
       setCompletedPlanKeys((prev) => {
         if (prev.includes(planKey)) return prev;
         changed = true;
+        mutationVersionRef.current += 1;
         const next = normalizeCompletedKeys([...prev, planKey]);
         writeFafsaProgressLocal(next);
         return next;
       });
       if (changed) {
+        clearFafsaProgressUncheckedLocal(planKey, userIdRef.current);
         void syncStepToCloud(planKey, true);
       }
     },
@@ -189,11 +253,13 @@ export function useFafsaProgress() {
       setCompletedPlanKeys((prev) => {
         if (!prev.includes(planKey)) return prev;
         changed = true;
+        mutationVersionRef.current += 1;
         const next = normalizeCompletedKeys(prev.filter((key) => key !== planKey));
         writeFafsaProgressLocal(next);
         return next;
       });
       if (changed) {
+        markFafsaProgressUncheckedLocal(planKey, userIdRef.current);
         void syncStepToCloud(planKey, false);
       }
     },
